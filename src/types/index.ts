@@ -52,12 +52,12 @@ export type MemoryStage = 'new' | 'short' | 'long' | 'mastered'
 // 答题相关
 export interface QuizQuestion {
   word: Word
-  type: QuestionType
-  options?: string[]     // 选择题选项
+  type: QuizQuestionType
+  options: string[]     // 选择题选项
   correctAnswer: string
 }
 
-export type QuestionType = 'en2cn' | 'cn2en' | 'spell'
+export type QuizQuestionType = 'en2cn' | 'cn2en'
 
 export type GrammarDifficulty = 'easy' | 'medium' | 'hard' | 'mixed'
 

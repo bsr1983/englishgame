@@ -1,0 +1,61 @@
+{
+  "verdict": "CHANGES_REQUESTED",
+  "findings": [
+    {
+      "id": 1,
+      "severity": "HIGH",
+      "title": "Quiz 题型契约未在类型层闭合",
+      "location": "02-design.md 数据、题库与公共边界；src/types/index.ts",
+      "problem": "设计要求 quiz 只允许 en2cn/cn2en，但现有 QuestionType 仍包含 spell，设计没有规定删除或拆分该类型，运行时限制无法由 TypeScript 保证。",
+      "fix": "将 QuizQuestion 的题型固定为 en2cn|cn2en；删除 quiz spell 分支，若需要拼写类型则新建独立 SpellQuestionType；snapshot 出现 spell 时丢弃并重建。"
+    },
+    {
+      "id": 2,
+      "severity": "HIGH",
+      "title": "Session storage API 与恢复优先级未定义",
+      "location": "02-design.md 持久化边界与状态合并；Session snapshot、刷新和离开生命周期",
+      "problem": "只列出 key 和字段，没有定义 db API、版本/模式匹配、URL 与 snapshot 冲突优先级及写入失败后的单次结算协议，无法保证唯一 storage 边界和刷新一致性。",
+      "fix": "固定 getSession/saveSession/removeSession/abandonSession 接口；snapshot 增加 version 和 modeKey；先校验 URL/模式再恢复完全匹配快照；finish 用 token/isFinishing 保证写结果、标记 finished、清理和导航只发生一次。"
+    },
+    {
+      "id": 3,
+      "severity": "HIGH",
+      "title": "动态语法关卡没有 totalLevels 为 0 的行为",
+      "location": "02-design.md 语法题只使用 verifiedGrammarData；结果参数与路由错误状态",
+      "problem": "verified 数据可能为空，但设计未规定地图、推荐入口、currentLevel clamp 和 grammar 路由在 0 关卡时如何工作，可能产生第 1 关或非法 level。",
+      "fix": "totalLevels===0 时地图仅显示数据不可用、返回首页/重试，不渲染关卡和开始按钮，不写 progress/result/streak；非零时才将 currentLevel clamp 到 1..totalLevels。"
+    },
+    {
+      "id": 4,
+      "severity": "HIGH",
+      "title": "HBuilderX 云打包与本地 SDK/Gradle 前置条件矛盾",
+      "location": "02-design.md 技术栈与修改边界；构建脚本、APK 检查与文档",
+      "problem": "设计选择不新增 Android/Gradle 工程并使用 HBuilderX 云打包，却又把本地 SDK、Gradle、原生工程缺失定义为阻塞；这会错误报告云打包状态或把打开 HBuilderX 当作 APK 生成。",
+      "fix": "明确选云打包时只检查本地 Node 依赖、HBuilderX、DCloud 登录/网络和云端结果；本地 SDK/Gradle/原生工程不作为阻塞。只有 check-apk 实际发现非空 apk 才报告生成。"
+    },
+    {
+      "id": 5,
+      "severity": "MEDIUM",
+      "title": "Android 返回拦截缺少返回值和导航时序",
+      "location": "02-design.md Session snapshot、刷新和离开生命周期",
+      "problem": "未规定 onBackPress 消费事件、显式退出与系统返回共享函数以及 cleanup 后的唯一导航方式，可能发生默认返回、重复清理和计时竞态。",
+      "fix": "固定 leaveSession 幂等函数，先停 timer/递增 token/清理 snapshot，再导航；onBackPress 调用它并 return true；按钮复用该函数，leaving 防双击。"
+    },
+    {
+      "id": 6,
+      "severity": "MEDIUM",
+      "title": "Grammar 结果 query 缺少唯一可执行模板",
+      "location": "02-design.md 结果参数与路由错误状态；语法闯关",
+      "problem": "字段矩阵要求 difficulty 与 wrongOnly，但流程只说传递完整参数；现有代码使用 difficulty=wrong，容易继续产生 parser 不接受或模式展示错误的 URL。",
+      "fix": "固定 grammar URL 模板，difficulty 只接受 mixed/easy/medium/hard，wrongOnly 单独用 0/1；quiz 明确传 mode=quiz 且不传/不校验 score。"
+    },
+    {
+      "id": 7,
+      "severity": "MEDIUM",
+      "title": "导航失败处理没有统一实现契约",
+      "location": "02-design.md 结果参数与路由错误状态；路由刷新、响应式与安全区域",
+      "problem": "要求导航失败时提示，但没有定义 uni API 的 fail/Promise 处理或各导航类型的回退行为；当前页面均直接调用导航 API，核心流程仍可能静默失败。",
+      "fix": "定义 navigation.ts 的 safeNavigateTo/safeRedirectTo/safeSwitchTab，统一 fail 日志、一次性提示和 boolean 结果；调用方仅在成功后离开当前状态，并验证非法 level/result 与人为导航失败。"
+    }
+  ]
+}

@@ -50,6 +50,7 @@ export function getLevelById(id: number): Level | undefined {
  * 检查关卡是否解锁（前一关完成即解锁）
  */
 export function isLevelUnlocked(levelId: number, completedLevelIds: number[]): boolean {
+  if (!getLevelById(levelId)) return false
   if (levelId === 1) return true
-  return completedLevelIds.includes(levelId - 1)
+  return completedLevelIds.filter(id => Number.isInteger(id) && getLevelById(id)).includes(levelId - 1)
 }

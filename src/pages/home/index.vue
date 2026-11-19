@@ -30,6 +30,7 @@
         <text class="daily-example">{{ dailyWord.example }}</text>
       </view>
     </view>
+    <view v-else class="empty-card">今日暂无可用单词</view>
 
     <!-- 快速开始 -->
     <view class="section">
@@ -119,8 +120,10 @@
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted } from 'vue'
-import { getGrammarLastResult, getGrammarProgress, getGrammarWrongRecords, getTotalLearned, getTotalMastered, getStreak, getDueReviewWords, getVocabWrongCount } from '../../utils/db'
+import { ref } from 'vue'
+import { onShow } from '@dcloudio/uni-app'
+import { getGrammarLastResult, getGrammarProgress, getGrammarWrongRecords, getTotalLearned, getTotalMastered, getStreak, getDueReviewWords, getVocabWrongCount, savePendingLevelFilter } from '../../utils/db'
+import { safeNavigateTo, safeSwitchTab } from '../../utils/navigation'
 import { getWordsByLevel, getDailyWord } from '../../data/words'
 import type { WordLevel, Word } from '../../types'
 import { LevelNames } from '../../types'
@@ -137,7 +140,7 @@ const vocabWrongCount = ref(0)
 
 const levelCategories = ref<{ level: WordLevel; name: string; count: number; emoji: string }[]>([])
 
-onMounted(() => {
+function refreshHome() {
   totalLearned.value = getTotalLearned()
   totalMastered.value = getTotalMastered()
   streakDays.value = getStreak()
@@ -149,44 +152,47 @@ onMounted(() => {
   vocabWrongCount.value = getVocabWrongCount()
 
   const emojis: Record<WordLevel, string> = {
-    primary: '🌱',
-    junior: '🌿',
-    senior: '🌳',
-    gaokao: '🔥',
-    ielts: '🌍',
-    toefl: '🚀',
+    primary: '🌱', junior: '🌿', senior: '🌳', gaokao: '🔥', ielts: '🌍', toefl: '🚀',
   }
-
   const levels: WordLevel[] = ['primary', 'junior', 'senior', 'gaokao', 'ielts', 'toefl']
-  levelCategories.value = levels.map(l => ({
-    level: l,
-    name: LevelNames[l],
-    count: getWordsByLevel(l).length,
-    emoji: emojis[l],
-  })).filter(item => item.count > 0)
-})
+  levelCategories.value = levels.map(l => ({ level: l, name: LevelNames[l], count: getWordsByLevel(l).length, emoji: emojis[l] })).filter(item => item.count > 0)
+}
+
+onShow(refreshHome)
 
 function goToLevels() {
-  uni.switchTab({ url: '/pages/levels/index' })
+  savePendingLevelFilter('all')
+  safeSwitchTab('/pages/levels/index')
 }
 
 function goToSpell() {
-  uni.navigateTo({ url: '/pages/spell/index' })
+  safeNavigateTo('/pages/spell/index')
 }
 
 function goToGrammar() {
-  uni.navigateTo({ url: '/pages/grammar-levels/index' })
+  safeNavigateTo('/pages/grammar-levels/index')
 }
 
 function goToLevelCategory(level: WordLevel) {
-  uni.navigateTo({ url: `/pages/levels/index?filter=${level}` })
+  savePendingLevelFilter(level)
+  safeSwitchTab('/pages/levels/index')
 }
 </script>
 
 <style scoped>
 .home {
   padding: 20rpx;
-  min-height: 100vh;
+  padding-bottom: calc(48rpx + env(safe-area-inset-bottom, 0px));
+  box-sizing: border-box;
+}
+
+.empty-card {
+  background: #fff;
+  border-radius: 16rpx;
+  padding: 32rpx;
+  margin-bottom: 20rpx;
+  color: #888;
+  text-align: center;
 }
 
 .stats-card {

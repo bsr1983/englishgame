@@ -1,12 +1,13 @@
-import type { Word, QuizQuestion, QuestionType } from '../types'
+import type { Word, QuizQuestion, QuizQuestionType } from '../types'
 import { getWords } from '../data/words'
 
 /**
  * 为一个关卡生成题目列表
  */
 export function generateQuestions(wordIds: number[]): QuizQuestion[] {
-  const allWords = getWords()
-  const levelWords = wordIds.map(id => allWords.find(w => w.id === id)!).filter(Boolean)
+  const allWords = getWords().filter(isUsableWord)
+  const validIds = new Set(wordIds.filter(id => Number.isInteger(id) && id > 0))
+  const levelWords = allWords.filter(word => validIds.has(word.id))
   const questions: QuizQuestion[] = []
 
   for (const word of levelWords) {
@@ -17,12 +18,19 @@ export function generateQuestions(wordIds: number[]): QuizQuestion[] {
   return shuffleArray(questions)
 }
 
-function randomQuestionType(): QuestionType {
-  const types: QuestionType[] = ['en2cn', 'cn2en', 'en2cn', 'cn2en'] // spell later
+function isUsableWord(word: Word): boolean {
+  return Boolean(
+    Number.isInteger(word.id) && word.id > 0 &&
+    word.word.trim() && word.meaning.trim() && word.phonetic.trim() && word.example.trim(),
+  )
+}
+
+function randomQuestionType(): QuizQuestionType {
+  const types: QuizQuestionType[] = ['en2cn', 'cn2en', 'en2cn', 'cn2en']
   return types[Math.floor(Math.random() * types.length)]
 }
 
-function createQuestion(word: Word, type: QuestionType, allWords: Word[]): QuizQuestion {
+function createQuestion(word: Word, type: QuizQuestionType, allWords: Word[]): QuizQuestion {
   if (type === 'en2cn') {
     // 给英文选中文
     const options = generateOptions(word.meaning, allWords.map(w => w.meaning))
@@ -32,22 +40,14 @@ function createQuestion(word: Word, type: QuestionType, allWords: Word[]): QuizQ
       options,
       correctAnswer: word.meaning,
     }
-  } else if (type === 'cn2en') {
-    // 给中文选英文
-    const options = generateOptions(word.word, allWords.map(w => w.word))
-    return {
-      word,
-      type,
-      options,
-      correctAnswer: word.word,
-    }
-  } else {
-    // spell
-    return {
-      word,
-      type: 'spell',
-      correctAnswer: word.word,
-    }
+  }
+  // 给中文选英文
+  const options = generateOptions(word.word, allWords.map(w => w.word))
+  return {
+    word,
+    type,
+    options,
+    correctAnswer: word.word,
   }
 }
 
@@ -77,7 +77,12 @@ function shuffleArray<T>(arr: T[]): T[] {
  * 计算星级 (根据正确率)
  */
 export function calculateStars(correct: number, total: number): number {
-  const rate = correct / total
+  const safeTotal = Number.isFinite(total) ? Math.max(0, Math.floor(total)) : 0
+  if (safeTotal === 0) return 0
+  const safeCorrect = Number.isFinite(correct)
+    ? Math.min(safeTotal, Math.max(0, Math.floor(correct)))
+    : 0
+  const rate = safeCorrect / safeTotal
   if (rate >= 0.9) return 3
   if (rate >= 0.7) return 2
   if (rate >= 0.5) return 1

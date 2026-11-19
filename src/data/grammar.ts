@@ -2201,42 +2201,9 @@ export function getGrammarLevelTagDistribution(
   difficulty: GrammarDifficulty = 'mixed',
 ): GrammarLevelTagRatio[] {
   const targetTag = getGrammarLevelFocusTag(level)
-  const pool = getPoolByDifficulty(difficulty)
-
-  const counts = new Map<string, number>()
-  for (const item of pool) {
-    counts.set(item.tag, (counts.get(item.tag) || 0) + 1)
-  }
-
-  const boosted = new Map<string, number>()
-  for (const [tag, count] of counts.entries()) {
-    boosted.set(tag, count)
-  }
-
-  if (boosted.size > 0) {
-    boosted.set(targetTag, (boosted.get(targetTag) || 0) + 2)
-  }
-
-  const total = Array.from(boosted.values()).reduce((sum, n) => sum + n, 0)
-  if (total <= 0) return []
-
-  const ratios = Array.from(boosted.entries())
-    .map(([tag, count]) => ({
-      tag,
-      count,
-      percent: Math.round((count / total) * 100),
-    }))
-    .sort((a, b) => {
-      if (b.percent !== a.percent) return b.percent - a.percent
-      return a.tag.localeCompare(b.tag)
-    })
-
-  const top = ratios.slice(0, 3)
-  const topTotal = top.reduce((sum, item) => sum + item.percent, 0)
-  if (top.length > 0 && topTotal !== 100) {
-    top[0].percent += 100 - topTotal
-  }
-  return top
+  const pool = getPoolByDifficulty(difficulty).filter(item => item.tag === targetTag)
+  if (pool.length === 0) return []
+  return [{ tag: targetTag, count: pool.length, percent: 100 }]
 }
 
 export function pickGrammarQuestionsForLevel(
@@ -2248,24 +2215,18 @@ export function pickGrammarQuestionsForLevel(
   const pool = getPoolByDifficulty(difficulty)
 
   const focusPool = pool.filter((item) => item.tag === targetTag)
-  const otherPool = pool.filter((item) => item.tag !== targetTag)
-
-  const shuffle = (items: GrammarQuestionItem[]) => {
-    const arr = [...items]
-    for (let i = arr.length - 1; i > 0; i--) {
-      const j = Math.floor(Math.random() * (i + 1))
-      ;[arr[i], arr[j]] = [arr[j], arr[i]]
-    }
-    return arr
+  const shuffled = [...focusPool]
+  for (let i = shuffled.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1))
+    ;[shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]]
   }
-
-  const merged = [...shuffle(focusPool), ...shuffle(otherPool)]
-  return merged.slice(0, Math.min(count, merged.length))
+  return shuffled.slice(0, Math.min(Math.max(0, count), shuffled.length))
 }
 
 export function pickGrammarWrongQuestions(
   count: number,
   wrongInfo: Array<{ questionId: number; wrongCount: number; lastWrongTime: number }>,
+  difficulty: GrammarDifficulty = 'mixed',
 ): GrammarQuestionItem[] {
   const scoreMap = new Map<number, { wrongCount: number; lastWrongTime: number }>()
   for (const item of wrongInfo) {
@@ -2275,6 +2236,7 @@ export function pickGrammarWrongQuestions(
   const pool = verifiedGrammarData
     .filter(item => item.verified)
     .filter(item => scoreMap.has(item.id))
+    .filter(item => difficulty === 'mixed' || item.difficulty === difficulty)
     .sort((a, b) => {
       const sa = scoreMap.get(a.id)!
       const sb = scoreMap.get(b.id)!

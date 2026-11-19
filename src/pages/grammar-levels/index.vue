@@ -2,15 +2,16 @@
   <view class="grammar-levels-page">
     <view class="hero">
       <text class="hero-title">语法闯关地图</text>
-      <text class="hero-sub">当前已解锁到第 {{ currentLevel }} 关</text>
-      <text class="hero-sub">题库校验：{{ audit.verified }} / {{ audit.total }} 题可用</text>
-      <view class="hero-actions">
+      <text v-if="MAX_LEVELS > 0" class="hero-sub">当前已解锁到第 {{ currentLevel }} 关</text>
+      <text v-if="MAX_LEVELS > 0" class="hero-sub">题库校验：{{ audit.verified }} / {{ audit.total }} 题可用</text>
+      <text v-else class="hero-sub">暂无可用语法题库，请稍后重试</text>
+      <view v-if="MAX_LEVELS > 0" class="hero-actions">
         <view class="start-btn" @tap="startCurrentLevel">从第 {{ recommendedLevel }} 关开始</view>
         <text class="star-total">总星数 {{ totalStars }} / {{ maxStars }}</text>
       </view>
     </view>
 
-    <view class="filters">
+    <view v-if="MAX_LEVELS > 0" class="filters">
       <view
         v-for="item in filterOptions"
         :key="item.value"
@@ -21,7 +22,7 @@
       </view>
     </view>
 
-    <view class="difficulty-preview">
+    <view v-if="MAX_LEVELS > 0" class="difficulty-preview">
       <text class="difficulty-title">题目分布预览（会同步到闯关难度）</text>
       <view class="difficulty-options">
         <view
@@ -60,7 +61,7 @@
           <view class="badge">{{ item.level }}</view>
           <view class="meta">
             <text class="name">第 {{ item.level }} 关</text>
-            <text class="desc">10题 · {{ getLevelFocus(item.level) }}</text>
+            <text class="desc">最多10题 · {{ getLevelFocus(item.level) }}</text>
             <view class="ratio-list">
               <view v-for="ratio in getLevelRatios(item.level)" :key="ratio.tag" class="ratio-item">
                 <text class="ratio-label">{{ ratio.tag }}</text>
@@ -98,6 +99,7 @@ import {
   type GrammarLevelTagRatio,
 } from '../../data/grammar'
 import type { GrammarDifficulty } from '../../types'
+import { safeNavigateTo } from '../../utils/navigation'
 import {
   getGrammarDifficultyPreference,
   getGrammarProgress,
@@ -163,7 +165,7 @@ const recommendedLevel = computed(() => {
 
 onShow(() => {
   const gp = getGrammarProgress()
-  currentLevel.value = Math.max(1, gp.currentLevel || 1)
+  currentLevel.value = MAX_LEVELS > 0 ? Math.min(MAX_LEVELS, Math.max(1, gp.currentLevel || 1)) : 0
   levelStars.value = gp.levelStars || {}
   ratioDifficulty.value = getGrammarDifficultyPreference()
   preferredWrongOnly.value = getGrammarWrongOnlyPreference()
@@ -184,6 +186,10 @@ function setPreferredWrongOnly(next: boolean) {
 }
 
 function startCurrentLevel() {
+  if (MAX_LEVELS === 0) {
+    uni.showToast({ title: '暂无可用语法题库', icon: 'none' })
+    return
+  }
   startLevel(recommendedLevel.value, true)
 }
 
@@ -201,7 +207,7 @@ function startLevel(level: number, unlocked: boolean) {
     return
   }
   const wrongOnlyParam = preferredWrongOnly.value ? '1' : '0'
-  uni.navigateTo({ url: `/pages/grammar/index?level=${level}&difficulty=${ratioDifficulty.value}&wrongOnly=${wrongOnlyParam}` })
+  safeNavigateTo(`/pages/grammar/index?level=${level}&difficulty=${ratioDifficulty.value}&wrongOnly=${wrongOnlyParam}`)
 }
 </script>
 
@@ -210,6 +216,8 @@ function startLevel(level: number, unlocked: boolean) {
   min-height: 100vh;
   background: #f5f7fa;
   padding: 20rpx;
+  padding-bottom: calc(48rpx + env(safe-area-inset-bottom, 0px));
+  box-sizing: border-box;
 }
 
 .hero {

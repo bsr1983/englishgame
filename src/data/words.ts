@@ -840,8 +840,9 @@ export function getWordDatasetAudit(): WordDatasetAudit {
 }
 
 /** 每日一词 - 基于日期确定性选取 */
-export function getDailyWord(): Word {
+export function getDailyWord(): Word | null {
+  if (wordsData.length === 0) return null
   const today = new Date()
   const dayIndex = (today.getFullYear() * 366 + today.getMonth() * 31 + today.getDate()) % wordsData.length
-  return wordsData[dayIndex]
+  return wordsData[dayIndex] ?? null
 }

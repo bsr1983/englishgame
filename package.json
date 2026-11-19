@@ -6,6 +6,8 @@
     "dev:app": "uni -p app",
     "build:app": "uni build -p app",
     "build:apk": "bash ./scripts/build-apk.sh",
+    "check:apk": "bash ./scripts/check-apk.sh",
+    "typecheck": "vue-tsc --noEmit",
     "dev:h5": "uni",
     "build:h5": "uni build",
     "dev:mp-weixin": "uni -p mp-weixin",

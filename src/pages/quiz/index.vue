@@ -1,7 +1,7 @@
 <template>
   <view class="quiz-page">
     <!-- 顶部状态栏 -->
-    <view class="quiz-header">
+    <view v-if="questions.length > 0" class="quiz-header">
       <view class="progress-bar">
         <view class="progress-fill" :style="{ width: progressPercent + '%' }"></view>
       </view>
@@ -11,6 +11,15 @@
           <text v-for="i in 3" :key="i" :class="['heart', { lost: i > lives }]">❤️</text>
         </view>
       </view>
+    </view>
+
+    <view v-if="questions.length === 0 && !finished" class="empty-state">
+      <text>暂无可用题目</text>
+      <view class="next-btn" @tap="backToLevels"><text>返回关卡列表</text></view>
+    </view>
+
+    <view v-if="questions.length > 0 && !finished" class="leave-btn" @tap="leaveSession">
+      <text>退出本轮（将放弃进度）</text>
     </view>
 
     <!-- 答题区域 -->
@@ -61,14 +70,17 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted } from 'vue'
-import { onLoad } from '@dcloudio/uni-app'
+import { ref, computed, onUnmounted } from 'vue'
+import { onLoad, onBackPress } from '@dcloudio/uni-app'
 import type { QuizQuestion } from '../../types'
 import { getLevelById } from '../../data/levels'
 import { generateQuestions, calculateStars } from '../../utils/quiz'
-import { saveProgress, updateStreak, updateWordMemory, addVocabWrongRecord, clearVocabWrongRecord } from '../../utils/db'
+import { saveProgress, saveCompletedResult, updateStreak, updateWordMemory, addVocabWrongRecord, clearVocabWrongRecord, getSession, saveSession, removeSession, SESSION_KEYS, type SessionSnapshot } from '../../utils/db'
+import { safeRedirectTo, safeSwitchTab } from '../../utils/navigation'
 import { speak } from '../../utils/tts'
 
+const SESSION_MAX_AGE = 24 * 60 * 60 * 1000
+const SESSION_FUTURE_TOLERANCE = 5 * 60 * 1000
 const levelId = ref(0)
 const questions = ref<QuizQuestion[]>([])
 const currentIndex = ref(0)
@@ -79,40 +91,85 @@ const showFeedback = ref(false)
 const lastCorrect = ref(false)
 const finished = ref(false)
 const wrongWords = ref<number[]>([])
+let finishTimer: ReturnType<typeof setTimeout> | null = null
+let isFinishing = false
+let leaving = false
 
 const currentQuestion = computed(() => questions.value[currentIndex.value])
-const progressPercent = computed(() => ((currentIndex.value) / questions.value.length) * 100)
-
-const questionTypeLabel = computed(() => {
-  if (!currentQuestion.value) return ''
-  switch (currentQuestion.value.type) {
-    case 'en2cn': return '选出正确的中文释义'
-    case 'cn2en': return '选出对应的英文单词'
-    case 'spell': return '拼写单词'
-    default: return ''
-  }
-})
-
-const questionDisplay = computed(() => {
-  if (!currentQuestion.value) return ''
-  switch (currentQuestion.value.type) {
-    case 'en2cn': return currentQuestion.value.word.word
-    case 'cn2en': return currentQuestion.value.word.meaning
-    default: return currentQuestion.value.word.meaning
-  }
-})
+const progressPercent = computed(() => questions.value.length ? Math.min(100, (currentIndex.value / questions.value.length) * 100) : 0)
+const questionTypeLabel = computed(() => currentQuestion.value?.type === 'en2cn' ? '选出正确的中文释义' : currentQuestion.value ? '选出对应的英文单词' : '')
+const questionDisplay = computed(() => currentQuestion.value?.type === 'en2cn' ? currentQuestion.value.word.word : currentQuestion.value?.word.meaning || '')
 
 onLoad((options) => {
-  levelId.value = Number(options?.levelId || 1)
+  const requested = Number(options?.levelId)
+  levelId.value = Number.isInteger(requested) && requested > 0 ? requested : 0
   startQuiz()
 })
 
+onBackPress(() => {
+  leaveSession()
+  return true
+})
+
+onUnmounted(() => {
+  clearFinishTimer()
+})
+
+function clearFinishTimer() {
+  if (finishTimer) clearTimeout(finishTimer)
+  finishTimer = null
+}
+
+function isValidSnapshot(value: SessionSnapshot): value is SessionSnapshot & { levelId: number; questions: QuizQuestion[] } {
+  const snapshot = value as SessionSnapshot & { levelId?: unknown; questions?: unknown }
+  return snapshot.modeKey === `quiz:${levelId.value}` && Number.isInteger(snapshot.levelId) &&
+    snapshot.levelId === levelId.value && Array.isArray(snapshot.questions) && snapshot.questions.length > 0 &&
+    snapshot.questions.every(question => question && ['en2cn', 'cn2en'].includes(question.type) && question.word && Array.isArray(question.options) && question.options.includes(question.correctAnswer))
+}
+
+function restoreSession(): boolean {
+  const snapshot = getSession(SESSION_KEYS.quiz, isValidSnapshot)
+  if (!snapshot) return false
+  const age = Date.now() - snapshot.updatedAt
+  if (age < -SESSION_FUTURE_TOLERANCE || age > SESSION_MAX_AGE) {
+    removeSession(SESSION_KEYS.quiz)
+    return false
+  }
+  const data = snapshot as SessionSnapshot & { questions: QuizQuestion[]; currentIndex?: number; lives?: number; correctCount?: number; selectedAnswer?: string | null; showFeedback?: boolean; lastCorrect?: boolean; wrongWords?: number[] }
+  questions.value = data.questions
+  currentIndex.value = Number.isInteger(data.currentIndex) ? Math.min(Math.max(0, data.currentIndex!), data.questions.length - 1) : 0
+  lives.value = Number.isInteger(data.lives) ? Math.min(3, Math.max(0, data.lives!)) : 3
+  correctCount.value = Number.isInteger(data.correctCount) ? Math.min(data.questions.length, Math.max(0, data.correctCount!)) : 0
+  selectedAnswer.value = typeof data.selectedAnswer === 'string' ? data.selectedAnswer : null
+  showFeedback.value = data.showFeedback === true
+  lastCorrect.value = data.lastCorrect === true
+  wrongWords.value = Array.isArray(data.wrongWords) ? data.wrongWords.filter(id => Number.isInteger(id)) : []
+  return true
+}
+
+function persistSession() {
+  if (!questions.value.length || finished.value || leaving) return
+  saveSession(SESSION_KEYS.quiz, {
+    version: 1,
+    modeKey: `quiz:${levelId.value}`,
+    updatedAt: Date.now(),
+    status: 'active',
+    levelId: levelId.value,
+    questions: questions.value,
+    currentIndex: currentIndex.value,
+    lives: lives.value,
+    correctCount: correctCount.value,
+    selectedAnswer: selectedAnswer.value,
+    showFeedback: showFeedback.value,
+    lastCorrect: lastCorrect.value,
+    wrongWords: wrongWords.value,
+  })
+}
+
 function startQuiz() {
   const level = getLevelById(levelId.value)
-  if (!level) {
-    uni.showToast({ title: '关卡不存在', icon: 'none' })
-    return
-  }
+  if (!level) return
+  if (restoreSession()) return
   questions.value = generateQuestions(level.wordIds)
   currentIndex.value = 0
   lives.value = 3
@@ -121,49 +178,35 @@ function startQuiz() {
   showFeedback.value = false
   finished.value = false
   wrongWords.value = []
+  persistSession()
 }
 
 function selectOption(option: string) {
-  if (showFeedback.value) return // 已选过
-
+  const question = currentQuestion.value
+  if (!question || showFeedback.value || finished.value || !question.options.includes(option)) return
   selectedAnswer.value = option
-  const isCorrect = option === currentQuestion.value.correctAnswer
+  const isCorrect = option === question.correctAnswer
   lastCorrect.value = isCorrect
   showFeedback.value = true
-
   if (isCorrect) {
     correctCount.value++
-    clearVocabWrongRecord(currentQuestion.value.word.id)
-    // 更新记忆状态
-    updateWordMemory({
-      wordId: currentQuestion.value.word.id,
-      stage: 'short',
-      nextReviewTime: Date.now() + 4 * 3600 * 1000, // 4小时后复习
-      correctCount: 1,
-      wrongCount: 0,
-      lastReviewTime: Date.now(),
-    })
+    clearVocabWrongRecord(question.word.id)
+    updateWordMemory({ wordId: question.word.id, stage: 'short', nextReviewTime: Date.now() + 4 * 3600 * 1000, correctCount: 1, wrongCount: 0, lastReviewTime: Date.now() })
   } else {
-    lives.value--
-    wrongWords.value.push(currentQuestion.value.word.id)
-    addVocabWrongRecord(currentQuestion.value.word.id)
-    updateWordMemory({
-      wordId: currentQuestion.value.word.id,
-      stage: 'new',
-      nextReviewTime: Date.now() + 600 * 1000, // 10分钟后复习
-      correctCount: 0,
-      wrongCount: 1,
-      lastReviewTime: Date.now(),
-    })
+    lives.value = Math.max(0, lives.value - 1)
+    wrongWords.value.push(question.word.id)
+    addVocabWrongRecord(question.word.id)
+    updateWordMemory({ wordId: question.word.id, stage: 'new', nextReviewTime: Date.now() + 600 * 1000, correctCount: 0, wrongCount: 1, lastReviewTime: Date.now() })
   }
-
-  // 生命耗尽 → 结算
+  persistSession()
   if (lives.value <= 0) {
-    setTimeout(() => finishQuiz(), 1000)
+    clearFinishTimer()
+    finishTimer = setTimeout(() => finishQuiz(), 1000)
   }
 }
 
 function nextQuestion() {
+  if (!showFeedback.value || finished.value) return
   if (currentIndex.value >= questions.value.length - 1) {
     finishQuiz()
     return
@@ -171,38 +214,47 @@ function nextQuestion() {
   currentIndex.value++
   selectedAnswer.value = null
   showFeedback.value = false
+  persistSession()
 }
 
 function finishQuiz() {
+  if (isFinishing || finished.value || questions.value.length === 0) return
+  isFinishing = true
+  clearFinishTimer()
   finished.value = true
-  const stars = calculateStars(correctCount.value, questions.value.length)
-
-  saveProgress({
-    levelId: levelId.value,
-    stars,
-    completed: stars > 0,
-    bestScore: correctCount.value,
-  })
-
+  const total = lives.value <= 0 ? currentIndex.value + 1 : questions.value.length
+  const safeTotal = Math.max(1, Math.min(questions.value.length, total))
+  const safeCorrect = Math.min(safeTotal, Math.max(0, correctCount.value))
+  const stars = calculateStars(safeCorrect, safeTotal)
+  saveProgress({ levelId: levelId.value, stars, completed: stars > 0, bestScore: safeCorrect })
+  saveCompletedResult({ mode: 'quiz', levelId: levelId.value, correct: safeCorrect, total: safeTotal, stars })
   updateStreak()
-
-  // 跳转结算页
-  uni.redirectTo({
-    url: `/pages/result/index?levelId=${levelId.value}&correct=${correctCount.value}&total=${questions.value.length}&stars=${stars}`,
-  })
+  removeSession(SESSION_KEYS.quiz)
+  safeRedirectTo(`/pages/result/index?mode=quiz&levelId=${levelId.value}&correct=${safeCorrect}&total=${safeTotal}&stars=${stars}`)
 }
 
 function optionState(option: string): string {
-  if (!showFeedback.value) return ''
-  if (option === currentQuestion.value.correctAnswer) return 'correct'
+  const question = currentQuestion.value
+  if (!showFeedback.value || !question) return ''
+  if (option === question.correctAnswer) return 'correct'
   if (option === selectedAnswer.value && !lastCorrect.value) return 'wrong'
   return 'dimmed'
 }
 
 function playWord() {
   if (!currentQuestion.value) return
-  speak(currentQuestion.value.word.word)
+  void speak(currentQuestion.value.word.word).then(ok => { if (!ok) uni.showToast({ title: '发音暂不可用', icon: 'none' }) })
 }
+
+function leaveSession() {
+  if (leaving) return
+  leaving = true
+  clearFinishTimer()
+  removeSession(SESSION_KEYS.quiz)
+  safeSwitchTab('/pages/levels/index')
+}
+
+function backToLevels() { safeSwitchTab('/pages/levels/index') }
 </script>
 
 <style scoped>
@@ -210,8 +262,8 @@ function playWord() {
   min-height: 100vh;
   background: #f5f7fa;
   padding: 20rpx;
-  display: flex;
-  flex-direction: column;
+  padding-bottom: calc(48rpx + env(safe-area-inset-bottom, 0px));
+  box-sizing: border-box;
 }
 
 .quiz-header {

@@ -35,14 +35,18 @@
           <text v-else class="play-icon">▶</text>
         </view>
       </view>
+      <view v-if="filteredLevels.length === 0" class="empty-state">暂无可用词汇关卡，请返回首页重试</view>
     </view>
   </view>
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed } from 'vue'
+import { onShow } from '@dcloudio/uni-app'
 import { getLevels } from '../../data/levels'
-import { getProgress } from '../../utils/db'
+import { getProgress, consumePendingLevelFilter } from '../../utils/db'
+import { isLevelUnlocked } from '../../data/levels'
+import { safeNavigateTo } from '../../utils/navigation'
 import { LevelNames } from '../../types'
 import type { WordLevel, Level, UserProgress } from '../../types'
 
@@ -56,6 +60,8 @@ const filters = [
   { label: '初中', value: 'junior' },
   { label: '高中', value: 'senior' },
   { label: '高考', value: 'gaokao' },
+  { label: '雅思', value: 'ielts' },
+  { label: '托福', value: 'toefl' },
 ]
 
 const filteredLevels = computed(() => {
@@ -63,15 +69,16 @@ const filteredLevels = computed(() => {
   return allLevels.value.filter(l => l.wordLevel === currentFilter.value)
 })
 
-onMounted(() => {
+onShow(() => {
   allLevels.value = getLevels()
   progress.value = getProgress()
+  currentFilter.value = consumePendingLevelFilter()
 })
 
 function isUnlocked(levelId: number): boolean {
   if (levelId === 1) return true
-  const completedIds = progress.value.filter(p => p.completed).map(p => p.levelId)
-  return completedIds.includes(levelId - 1)
+  const completedIds = progress.value.filter(p => p.completed && p.stars > 0).map(p => p.levelId)
+  return isLevelUnlocked(levelId, completedIds)
 }
 
 function getLevelStars(levelId: number): number {
@@ -88,7 +95,7 @@ function startLevel(levelId: number) {
     uni.showToast({ title: '请先通过前一关', icon: 'none' })
     return
   }
-  uni.navigateTo({ url: `/pages/quiz/index?levelId=${levelId}` })
+  safeNavigateTo(`/pages/quiz/index?levelId=${levelId}`)
 }
 </script>
 
@@ -121,6 +128,8 @@ function startLevel(levelId: number) {
 
 .level-list {
   padding: 20rpx;
+  padding-bottom: calc(48rpx + env(safe-area-inset-bottom, 0px));
+  box-sizing: border-box;
 }
 
 .level-item {

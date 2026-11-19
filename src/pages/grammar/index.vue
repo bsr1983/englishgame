@@ -23,7 +23,7 @@
       </view>
     </view>
 
-    <view class="top-bar">
+    <view v-if="questions.length > 0" class="top-bar">
       <text class="level">语法第{{ grammarLevel }}关</text>
       <text class="progress">{{ currentIndex + 1 }} / {{ questions.length }}</text>
       <text class="score">得分 {{ score }}</text>
@@ -67,17 +67,22 @@
       <text class="line">请切换难度或关闭“只刷错题”模式</text>
       <view class="action-row">
         <button class="btn next" @tap="setWrongOnly(false)">切回普通模式</button>
+        <button class="btn hint" @tap="backToGrammarLevels">返回语法关卡</button>
       </view>
     </view>
+
+    <view v-if="questions.length > 0 && !finished" class="leave-btn" @tap="leaveSession">退出本轮（将放弃进度）</view>
   </view>
 </template>
 
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { onLoad } from '@dcloudio/uni-app'
+import { onLoad, onBackPress } from '@dcloudio/uni-app'
 import type { GrammarDifficulty } from '../../types'
 import {
   getGrammarQuestionSourceNote,
+  getGrammarQuestionById,
+  getGrammarTotalLevels,
   pickGrammarQuestionsByDifficulty,
   pickGrammarQuestionsForLevel,
   pickGrammarWrongQuestions,
@@ -92,10 +97,16 @@ import {
   getGrammarWrongRecords,
   saveGrammarDifficultyPreference,
   saveGrammarLastResult,
+  saveCompletedResult,
   saveGrammarProgress,
   saveGrammarWrongOnlyPreference,
   updateStreak,
+  getSession,
+  saveSession,
+  removeSession,
+  SESSION_KEYS,
 } from '../../utils/db'
+import { safeRedirectTo } from '../../utils/navigation'
 import { calculateStars } from '../../utils/quiz'
 
 const questions = ref(pickGrammarQuestionsByDifficulty(10, 'all', 'mixed'))
@@ -139,8 +150,9 @@ const modeBadgeText = computed(() => {
 
 onLoad((options) => {
   const gp = getGrammarProgress()
+  const totalLevels = getGrammarTotalLevels()
   const requested = Number(options?.level || 0)
-  grammarLevel.value = requested > 0 ? requested : (gp.currentLevel || 1)
+  grammarLevel.value = totalLevels > 0 ? Math.min(totalLevels, Math.max(1, Number.isInteger(requested) && requested > 0 ? requested : (gp.currentLevel || 1))) : 0
 
   const requestedDifficulty = String(options?.difficulty || '') as GrammarDifficulty
   if (difficultyOptions.some(item => item.value === requestedDifficulty)) {
@@ -164,8 +176,41 @@ onLoad((options) => {
       duration: 1200,
     })
   }
-  restart()
+  if (!restoreSession()) restart()
 })
+
+  onBackPress(() => {
+  leaveSession()
+  return true
+})
+
+function restoreSession(): boolean {
+  const snapshot = getSession(SESSION_KEYS.grammar)
+  const modeKey = `grammar:${grammarLevel.value}:${difficulty.value}:${wrongOnly.value ? 1 : 0}`
+  if (!snapshot || snapshot.modeKey !== modeKey || Date.now() - snapshot.updatedAt < -5 * 60 * 1000 || Date.now() - snapshot.updatedAt > 24 * 60 * 60 * 1000) {
+    if (snapshot) removeSession(SESSION_KEYS.grammar)
+    return false
+  }
+  const data = snapshot as typeof snapshot & { questionIds?: unknown; currentIndex?: unknown; selected?: unknown; showFeedback?: unknown; isCorrect?: unknown; score?: unknown; coins?: unknown; correctCount?: unknown }
+  if (!Array.isArray(data.questionIds)) return false
+  const restored = data.questionIds.map(id => typeof id === 'number' ? getGrammarQuestionById(id) : undefined).filter((item): item is NonNullable<typeof item> => Boolean(item))
+  if (!restored.length) return false
+  questions.value = restored
+  currentIndex.value = typeof data.currentIndex === 'number' ? Math.min(restored.length - 1, Math.max(0, Math.floor(data.currentIndex))) : 0
+  selected.value = typeof data.selected === 'string' ? data.selected : null
+  showFeedback.value = data.showFeedback === true
+  isCorrect.value = data.isCorrect === true
+  score.value = typeof data.score === 'number' ? Math.max(0, Math.min(restored.length * 10, Math.floor(data.score))) : 0
+  coins.value = typeof data.coins === 'number' ? Math.max(0, Math.min(3, Math.floor(data.coins))) : 3
+  correctCount.value = typeof data.correctCount === 'number' ? Math.max(0, Math.min(restored.length, Math.floor(data.correctCount))) : 0
+  finished.value = false
+  return true
+}
+
+function persistSession() {
+  if (!questions.value.length || finished.value) return
+  saveSession(SESSION_KEYS.grammar, { version: 1, modeKey: `grammar:${grammarLevel.value}:${difficulty.value}:${wrongOnly.value ? 1 : 0}`, updatedAt: Date.now(), status: 'active', questionIds: questions.value.map(item => item.id), currentIndex: currentIndex.value, selected: selected.value, showFeedback: showFeedback.value, isCorrect: isCorrect.value, score: score.value, coins: coins.value, correctCount: correctCount.value })
+}
 
 function selectOption(option: string) {
   if (showFeedback.value || !currentQuestion.value) return
@@ -180,6 +225,7 @@ function selectOption(option: string) {
   } else {
     addGrammarWrongRecord(currentQuestion.value.id)
   }
+  persistSession()
 }
 
 function nextQuestion() {
@@ -191,31 +237,29 @@ function nextQuestion() {
   currentIndex.value += 1
   selected.value = null
   showFeedback.value = false
+  persistSession()
 }
 
 function finishChallenge() {
+  const total = questions.value.length
+  if (total <= 0) return
   finished.value = true
   updateStreak()
-  const total = questions.value.length
   const stars = calculateStars(correctCount.value, total)
-  const accuracy = total > 0 ? Math.round((correctCount.value / total) * 100) : 0
+  const accuracy = Math.round((Math.min(correctCount.value, total) / total) * 100)
 
   const progress = getGrammarProgress()
   const key = String(grammarLevel.value)
   const prevStars = progress.levelStars[key] || 0
-  if (stars > prevStars) {
-    progress.levelStars[key] = stars
-  }
-  if (stars > 0) {
-    progress.currentLevel = Math.max(progress.currentLevel, grammarLevel.value + 1)
-  }
+  if (stars > prevStars) progress.levelStars[key] = stars
+  if (stars > 0) progress.currentLevel = Math.min(getGrammarTotalLevels(), Math.max(progress.currentLevel, grammarLevel.value + 1))
   saveGrammarProgress(progress)
-  saveGrammarLastResult({ correct: correctCount.value, total, accuracy })
+  saveGrammarLastResult({ correct: Math.min(correctCount.value, total), total, accuracy })
+  saveCompletedResult({ mode: 'grammar', grammarLevel: grammarLevel.value, correct: Math.min(correctCount.value, total), total, stars, score: Math.max(0, Math.min(score.value, total * 10)), difficulty: difficulty.value, wrongOnly: wrongOnly.value })
+  removeSession(SESSION_KEYS.grammar)
 
-  const modeText = wrongOnly.value ? 'wrong' : difficulty.value
-  uni.redirectTo({
-    url: `/pages/result/index?mode=grammar&correct=${correctCount.value}&total=${total}&stars=${stars}&score=${score.value}&difficulty=${modeText}&grammarLevel=${grammarLevel.value}`,
-  })
+  const wrongOnlyParam = wrongOnly.value ? '1' : '0'
+  safeRedirectTo(`/pages/result/index?mode=grammar&grammarLevel=${grammarLevel.value}&correct=${Math.min(correctCount.value, total)}&total=${total}&stars=${stars}&score=${Math.max(0, Math.min(score.value, total * 10))}&difficulty=${difficulty.value}&wrongOnly=${wrongOnlyParam}`)
 }
 
 function useHint() {
@@ -247,12 +291,9 @@ function getFeedbackSourceNote() {
 function restart() {
   if (wrongOnly.value) {
     const wrongInfo = getGrammarWrongRecords()
-    questions.value = pickGrammarWrongQuestions(totalPerLevel.value, wrongInfo)
+    questions.value = pickGrammarWrongQuestions(totalPerLevel.value, wrongInfo, difficulty.value)
   } else {
     questions.value = pickGrammarQuestionsForLevel(totalPerLevel.value, grammarLevel.value, difficulty.value)
-    if (questions.value.length === 0) {
-      questions.value = pickGrammarQuestionsByDifficulty(totalPerLevel.value, 'all', difficulty.value)
-    }
   }
   currentIndex.value = 0
   selected.value = null
@@ -262,6 +303,7 @@ function restart() {
   coins.value = 3
   correctCount.value = 0
   finished.value = false
+  if (questions.value.length > 0) persistSession()
 }
 
 function selectDifficulty(next: GrammarDifficulty) {
@@ -276,9 +318,8 @@ function setWrongOnly(next: boolean) {
   restart()
 }
 
-function backHome() {
-  uni.switchTab({ url: '/pages/home/index' })
-}
+function backToGrammarLevels() { safeRedirectTo('/pages/grammar-levels/index') }
+function leaveSession() { removeSession(SESSION_KEYS.grammar); safeRedirectTo('/pages/grammar-levels/index') }
 </script>
 
 <style scoped>
@@ -286,6 +327,8 @@ function backHome() {
   min-height: 100vh;
   background: #f5f7fa;
   padding: 20rpx;
+  padding-bottom: calc(48rpx + env(safe-area-inset-bottom, 0px));
+  box-sizing: border-box;
 }
 
 .mode-panel {
@@ -371,6 +414,7 @@ function backHome() {
   font-size: 32rpx;
   font-weight: bold;
   color: #333;
+  word-break: break-word;
 }
 
 .options {
